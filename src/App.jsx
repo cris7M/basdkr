@@ -61,7 +61,6 @@ export default function App() {
   }, [files])
 
   const handlePreviewHtmlChange = useCallback((newHtml) => {
-    setSelectedElement(null)
     const { html, css, js } = splitInlineFromHtml(newHtml)
     setFiles(prev => {
       let next = prev

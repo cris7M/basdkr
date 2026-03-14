@@ -23,8 +23,13 @@ function getTextScript() {
 
 export default function PreviewPanel({ html, tool, onPreviewHtmlChange, onElementSelected, iframeWindowRef }) {
   const iframeRef = useRef(null)
+  const skipNextRewriteRef = useRef(false)
 
   useEffect(() => {
+    if (skipNextRewriteRef.current) {
+      skipNextRewriteRef.current = false
+      return
+    }
     const iframe = iframeRef.current
     if (!iframe || !html) return
     const doc = iframe.contentDocument
@@ -46,6 +51,7 @@ export default function PreviewPanel({ html, tool, onPreviewHtmlChange, onElemen
   useEffect(() => {
     const handler = (e) => {
       if (e.data?.type === 'preview-html-update' && e.data.html && onPreviewHtmlChange) {
+        skipNextRewriteRef.current = true
         onPreviewHtmlChange(e.data.html)
       }
       if (e.data?.type === 'preview-element-selected' && onElementSelected) {

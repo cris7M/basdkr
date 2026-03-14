@@ -8,6 +8,9 @@ export function getWixStyleScript() {
   var overlay = null;
   var ndIdCounter = 0;
 
+  var staleOverlays = document.querySelectorAll('[data-nd-overlay]');
+  for (var si = 0; si < staleOverlays.length; si++) staleOverlays[si].parentNode.removeChild(staleOverlays[si]);
+
   function setIds(el) {
     if (!el || el.nodeType !== 1 || el === document.body || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
     if (!el.getAttribute('data-nd-id')) {
@@ -17,7 +20,12 @@ export function getWixStyleScript() {
     while ((child = el.children[i++])) setIds(child);
   }
 
-  function serialize() { return document.documentElement.outerHTML; }
+  function serialize() {
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    var html = document.documentElement.outerHTML;
+    if (overlay) document.body.appendChild(overlay);
+    return html;
+  }
 
   function updateOverlay() {
     if (!overlay || !selected) return;
@@ -100,6 +108,7 @@ export function getWixStyleScript() {
   document.body.addEventListener('mousedown', function(e) {
     if (e.target.closest && e.target.closest('[data-nd-overlay]')) {
       e.preventDefault();
+      if (!selected) return;
       if (e.target.getAttribute('data-nd-handle')) {
         handlePos = e.target.getAttribute('data-nd-handle');
         dragMode = 'resize';
@@ -115,19 +124,11 @@ export function getWixStyleScript() {
         dragMode = 'move';
         startX = e.clientX; startY = e.clientY;
         var s = selected.style;
-        var scrollX = window.scrollX || document.documentElement.scrollLeft || 0;
-        var scrollY = window.scrollY || document.documentElement.scrollTop || 0;
         if (!s.position || s.position === 'static') {
-          s.position = 'absolute';
-          var r = selected.getBoundingClientRect();
-          startLeft = r.left + scrollX;
-          startTop = r.top + scrollY;
-          s.left = startLeft + 'px';
-          s.top = startTop + 'px';
-        } else {
-          startLeft = parseFloat(s.left) || 0;
-          startTop = parseFloat(s.top) || 0;
+          s.position = 'relative';
         }
+        startLeft = parseFloat(s.left) || 0;
+        startTop = parseFloat(s.top) || 0;
       }
       return;
     }
@@ -143,7 +144,6 @@ export function getWixStyleScript() {
     if (dragMode === 'move') {
       var newLeft = startLeft + e.clientX - startX;
       var newTop = startTop + e.clientY - startY;
-      selected.style.position = 'absolute';
       selected.style.left = newLeft + 'px';
       selected.style.top = newTop + 'px';
       updateOverlay();
