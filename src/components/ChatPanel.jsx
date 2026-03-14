@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 
 const STATUS_STEPS = [
   { id: 'sending', label: 'Sending request to API…' },
@@ -14,7 +14,7 @@ const STATUS_STEPS = [
 export default function ChatPanel({ messages, loading, status, error, onSend }) {
   const [prompt, setPrompt] = useState('')
   const [referenceUrl, setReferenceUrl] = useState('')
-  const [screenshotPreview, setScreenshotPreview] = useState(null)
+  const [images, setImages] = useState([])
   const fileInputRef = useRef(null)
   const messagesEndRef = useRef(null)
 
@@ -22,27 +22,57 @@ export default function ChatPanel({ messages, loading, status, error, onSend }) 
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, loading])
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0]
+  const addImageFile = useCallback((file) => {
     if (!file || !file.type.startsWith('image/')) return
     const reader = new FileReader()
-    reader.onload = () => setScreenshotPreview(reader.result)
+    reader.onload = () => setImages(prev => [...prev, reader.result])
     reader.readAsDataURL(file)
+  }, [])
+
+  const removeImage = useCallback((index) => {
+    setImages(prev => prev.filter((_, i) => i !== index))
+  }, [])
+
+  const handleFileChange = (e) => {
+    const files = e.target.files
+    if (!files) return
+    for (const f of files) addImageFile(f)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
+
+  const handlePaste = useCallback((e) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault()
+        addImageFile(item.getAsFile())
+      }
+    }
+  }, [addImageFile])
+
+  const [dragOver, setDragOver] = useState(false)
+
+  const handleDrop = useCallback((e) => {
+    e.preventDefault()
+    setDragOver(false)
+    const files = e.dataTransfer?.files
+    if (!files) return
+    for (const f of files) addImageFile(f)
+  }, [addImageFile])
 
   const handleSend = () => {
     if (loading) return
     const text = prompt.trim()
-    if (!text && !screenshotPreview && !referenceUrl.trim()) return
+    if (!text && !images.length && !referenceUrl.trim()) return
     onSend({
       text: text || '(Reference only)',
       referenceUrl: referenceUrl.trim() || undefined,
-      screenshotDataUrl: screenshotPreview || undefined,
+      screenshots: images.length ? images : undefined,
     })
     setPrompt('')
     setReferenceUrl('')
-    setScreenshotPreview(null)
-    if (fileInputRef.current) fileInputRef.current.value = ''
+    setImages([])
   }
 
   return (
@@ -55,7 +85,7 @@ export default function ChatPanel({ messages, loading, status, error, onSend }) 
       <div className="flex-1 overflow-y-auto scroll-thin p-3 space-y-3">
         {messages.length === 0 && (
           <div className="text-neutral-500 text-sm rounded-lg bg-neutral-900/50 p-4 border border-neutral-800">
-            Describe the UI you want, attach a screenshot, or paste a URL. We&apos;ll help you build it here.
+            Describe the UI you want, paste a screenshot (Ctrl+V), or add a URL. We&apos;ll help you build it here.
             <p className="text-xs text-neutral-600 mt-2">Ensure the app is running with <code className="bg-neutral-800 px-1 rounded">npm run dev:all</code> so the API can generate responses.</p>
           </div>
         )}
@@ -74,8 +104,12 @@ export default function ChatPanel({ messages, loading, status, error, onSend }) 
             {msg.referenceUrl && (
               <div className="mt-2 text-xs text-neutral-400">Ref: {msg.referenceUrl}</div>
             )}
-            {msg.screenshotDataUrl && (
-              <img src={msg.screenshotDataUrl} alt="Reference" className="mt-2 rounded max-w-full max-h-32 object-contain" />
+            {msg.screenshots && msg.screenshots.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {msg.screenshots.map((src, j) => (
+                  <img key={j} src={src} alt="Reference" className="rounded h-16 max-w-[100px] object-cover border border-neutral-700/50" />
+                ))}
+              </div>
             )}
           </div>
         ))}
@@ -127,57 +161,81 @@ export default function ChatPanel({ messages, loading, status, error, onSend }) 
         </div>
       )}
       <div className="p-3 border-t border-neutral-800 space-y-2">
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSend())}
-          placeholder="Describe the UI you want..."
-          className="w-full rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-2 text-sm placeholder-neutral-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 resize-none"
-          rows={2}
-        />
-        <div className="flex gap-2 flex-wrap">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileChange}
-            className="hidden"
+        {/* Unified input container — image chips + textarea in one box, like Cursor */}
+        <div
+          className={`rounded-lg bg-neutral-900 border transition-colors ${dragOver ? 'border-emerald-500 bg-emerald-950/20' : 'border-neutral-700'} focus-within:ring-1 focus-within:ring-emerald-500 focus-within:border-emerald-500`}
+          onDrop={handleDrop}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+          onDragLeave={() => setDragOver(false)}
+        >
+          {images.length > 0 && (
+            <div className="px-2.5 pt-2 flex flex-wrap gap-1.5">
+              {images.map((src, i) => (
+                <div key={i} className="relative group">
+                  <div className="flex items-center gap-1 bg-neutral-800 border border-neutral-700 rounded-md pl-0.5 pr-1 py-0.5">
+                    <img src={src} alt="" className="rounded h-5 w-7 object-cover" />
+                    <span className="text-[10px] text-neutral-500">image</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeImage(i)}
+                    className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-neutral-600 hover:bg-red-500 text-white flex items-center justify-center text-[8px] leading-none opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <textarea
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSend())}
+            onPaste={handlePaste}
+            placeholder={images.length ? 'Add a description…' : 'Describe the UI you want… (Ctrl+V to paste image)'}
+            className="w-full bg-transparent px-3 py-2 text-sm placeholder-neutral-500 focus:outline-none resize-none"
+            rows={2}
           />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium border border-neutral-700"
-          >
-            📷 Screenshot
-          </button>
-          <input
-            type="url"
-            value={referenceUrl}
-            onChange={(e) => setReferenceUrl(e.target.value)}
-            placeholder="Reference URL"
-            className="flex-1 min-w-0 rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-1.5 text-xs placeholder-neutral-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          />
-        </div>
-        {screenshotPreview && (
-          <div className="relative inline-block">
-            <img src={screenshotPreview} alt="Attached" className="rounded max-h-20 object-contain border border-neutral-700" />
+          <div className="flex items-center gap-1 px-2 pb-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleFileChange}
+              className="hidden"
+            />
             <button
               type="button"
-              onClick={() => setScreenshotPreview(null)}
-              className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-600 text-white text-xs leading-none"
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach image"
+              className="p-1.5 rounded-md hover:bg-neutral-800 text-neutral-500 hover:text-neutral-300 transition-colors"
             >
-              ×
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                <path fillRule="evenodd" d="M1 5.25A2.25 2.25 0 013.25 3h13.5A2.25 2.25 0 0119 5.25v9.5A2.25 2.25 0 0116.75 17H3.25A2.25 2.25 0 011 14.75v-9.5zm1.5 5.81v3.69c0 .414.336.75.75.75h13.5a.75.75 0 00.75-.75v-2.69l-2.22-2.219a.75.75 0 00-1.06 0l-1.91 1.909-4.222-4.221a.75.75 0 00-1.06 0L2.5 11.06zm12.22-4.81a1.25 1.25 0 10-2.5 0 1.25 1.25 0 002.5 0z" clipRule="evenodd" />
+              </svg>
+            </button>
+            <div className="flex-1" />
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={loading || (!prompt.trim() && !images.length && !referenceUrl.trim())}
+              title="Send (Enter)"
+              className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 disabled:cursor-not-allowed text-white transition-colors"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                <path d="M3.105 2.289a.75.75 0 00-.826.95l1.414 4.925A1.5 1.5 0 005.135 9.25h6.115a.75.75 0 010 1.5H5.135a1.5 1.5 0 00-1.442 1.086l-1.414 4.926a.75.75 0 00.826.95 28.896 28.896 0 0015.293-7.154.75.75 0 000-1.115A28.897 28.897 0 003.105 2.289z" />
+              </svg>
             </button>
           </div>
-        )}
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={loading}
-          className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 focus:ring-offset-neutral-950"
-        >
-          {loading ? 'Sending…' : 'Send'}
-        </button>
+        </div>
+        <input
+          type="url"
+          value={referenceUrl}
+          onChange={(e) => setReferenceUrl(e.target.value)}
+          placeholder="Reference URL (optional)"
+          className="w-full rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-1.5 text-xs placeholder-neutral-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+        />
       </div>
     </div>
   )

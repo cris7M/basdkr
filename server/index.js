@@ -4,7 +4,7 @@ import cors from 'cors'
 
 const app = express()
 app.use(cors())
-app.use(express.json({ limit: '10mb' }))
+app.use(express.json({ limit: '20mb' }))
 
 // Support both UPPERCASE and lowercase env (match Python get_settings() / pydantic style)
 function env(key) {
@@ -94,7 +94,7 @@ function ensureAssetLinks(html, hasCss, hasJs) {
 app.post('/api/chat', async (req, res) => {
   console.log('[POST /api/chat] request received')
   try {
-    const { prompt, referenceUrl, screenshotDataUrl } = req.body
+    const { prompt, referenceUrl, screenshots, history, currentFiles } = req.body
     if (!azure.apiKey || !azure.endpoint) {
       console.error('[POST /api/chat] Missing Azure config (AZURE_OPENAI_API_KEY or AZURE_OPENAI_ENDPOINT)')
       return res.status(500).json({
@@ -103,48 +103,58 @@ app.post('/api/chat', async (req, res) => {
       })
     }
 
-    const hasImage = !!screenshotDataUrl
+    const imageList = Array.isArray(screenshots) ? screenshots.filter(Boolean) : []
     const deploy = getDeployment()
     const url = `${azure.endpoint}/openai/deployments/${encodeURIComponent(deploy)}/chat/completions?api-version=${azure.apiVersion}`
 
-    let userContent
-    if (hasImage) {
-      userContent = [
-        { type: 'text', text: buildUserPrompt(prompt, referenceUrl) },
-        { type: 'image_url', image_url: { url: screenshotDataUrl } },
-      ]
-    } else {
-      userContent = [{ type: 'text', text: buildUserPrompt(prompt, referenceUrl) }]
+    const userContent = [{ type: 'text', text: buildUserPrompt(prompt, referenceUrl) }]
+    for (const imgUrl of imageList) {
+      userContent.push({ type: 'image_url', image_url: { url: imgUrl } })
     }
 
-    // Build Azure body with ONLY messages + max_completion_tokens (never max_tokens)
-    const messages = [
-      {
-        role: 'system',
-        content: `You are a front-end expert. The user is building a UI in an in-app editor.
+    // Build system prompt with current file context
+    let systemContent = 'You are a front-end expert. The user is building a UI in an in-app editor.\n'
+      + 'This is a multi-turn conversation. The user may refer to previous messages or ask for incremental changes to the existing page.\n\n'
 
-RULES:
-1. You MUST reply with a brief 1-2 sentence explanation first.
-2. You MUST output three code blocks. The app saves them to index.html, styles.css, and script.js.
-   - \`\`\`html ... \`\`\` — Full HTML. In <head> include: <link rel="stylesheet" href="styles.css">. Before </body> include: <script src="script.js"></script>. Do NOT put inline <style> or <script> content; only these links.
-   - \`\`\`css ... \`\`\` — All CSS (saved to styles.css).
-   - \`\`\`js ... \`\`\` or \`\`\`javascript ... \`\`\` — All JavaScript (saved to script.js). Omit the js block if no interactivity; then omit <script src="script.js"> from HTML.
-3. The HTML must work when opened with styles.css and script.js in the same folder. If you use a single HTML block with inline <style> or <script>, the app will split them automatically.
+    if (Array.isArray(currentFiles) && currentFiles.length) {
+      systemContent += 'CURRENT PROJECT FILES (the user\'s live page right now):\n'
+      for (const f of currentFiles) {
+        if (f.content && f.content.trim()) {
+          systemContent += '\n--- ' + f.name + ' ---\n' + f.content + '\n'
+        }
+      }
+      systemContent += '\nWhen the user asks for changes, modify the existing code above. Always return the COMPLETE updated files, not just the changed parts.\n\n'
+    }
 
-Example:
-\`\`\`html
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>Demo</title><link rel="stylesheet" href="styles.css"></head><body>...</body></html>
-\`\`\`
-(Add <script src="script.js"></script> before </body> if you output a js block.)
-\`\`\`css
-body { margin: 0; }
-\`\`\`
-\`\`\`js
-// optional
-\`\`\``,
-      },
-      { role: 'user', content: userContent },
-    ]
+    systemContent += 'RULES:\n'
+      + '1. Reply with a brief 1-2 sentence explanation first.\n'
+      + '2. Output three code blocks. The app saves them to index.html, styles.css, and script.js.\n'
+      + '   - ```html ... ``` — Full HTML. In <head> include: <meta name="viewport" content="width=device-width, initial-scale=1.0"> and <link rel="stylesheet" href="styles.css">. Before </body> include: <script src="script.js"></script>. Do NOT put inline <style> or <script> content; only these links.\n'
+      + '   - ```css ... ``` — All CSS (saved to styles.css).\n'
+      + '   - ```js ... ``` or ```javascript ... ``` — All JavaScript (saved to script.js). Omit the js block if no interactivity; then omit <script src="script.js"> from HTML.\n'
+      + '3. The HTML must work when opened with styles.css and script.js in the same folder. If you use a single HTML block with inline <style> or <script>, the app will split them automatically.\n'
+      + '4. When the user asks for a change (e.g. "make the button blue", "add a footer"), keep ALL existing content and only modify what they asked for.\n'
+      + '5. ALWAYS make the design fully mobile-responsive. Use CSS media queries. For navbars: hide nav links on mobile (max-width: 768px), show a hamburger icon button, and use JavaScript to toggle the mobile menu open/close. Always include the viewport meta tag.\n'
+      + '6. If the user attaches an image/screenshot, analyze it carefully and recreate the design as closely as possible, including layout, colors, typography, spacing, and responsiveness.\n'
+
+    // Build messages array: system + history + current user message
+    const messages = [{ role: 'system', content: systemContent }]
+
+    if (Array.isArray(history) && history.length) {
+      const recent = history.slice(-30)
+      for (const msg of recent) {
+        if (msg.role === 'user') {
+          let text = msg.text || ''
+          if (msg.referenceUrl) text += '\nReference URL: ' + msg.referenceUrl
+          if (msg.imageCount) text += '\n[' + msg.imageCount + ' image(s) were attached with this message]'
+          messages.push({ role: 'user', content: text })
+        } else if (msg.role === 'assistant') {
+          messages.push({ role: 'assistant', content: msg.text || '' })
+        }
+      }
+    }
+
+    messages.push({ role: 'user', content: userContent })
     const bodyString = JSON.stringify({
       messages,
       max_completion_tokens: 4096,

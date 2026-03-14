@@ -105,7 +105,9 @@ export default function App() {
       const { content, html, css, js } = await sendChat({
         prompt: payload.text,
         referenceUrl: payload.referenceUrl,
-        screenshotDataUrl: payload.screenshotDataUrl,
+        screenshots: payload.screenshots,
+        history: chatMessages,
+        currentFiles: files,
       })
       setGenerationStatus('parsing')
       await new Promise(r => setTimeout(r, 80))
@@ -153,7 +155,7 @@ export default function App() {
     } finally {
       setChatLoading(false)
     }
-  }, [])
+  }, [chatMessages, files])
 
   const selectedFile = files.find(f => f.id === selectedFileId)
 

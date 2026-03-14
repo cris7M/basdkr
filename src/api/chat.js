@@ -1,8 +1,17 @@
 const API_TIMEOUT_MS = 90000
 
-export async function sendChat({ prompt, referenceUrl, screenshotDataUrl }) {
+export async function sendChat({ prompt, referenceUrl, screenshots, history, currentFiles }) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT_MS)
+
+  const cleanHistory = (history || [])
+    .filter(m => !m.error)
+    .map(m => ({
+      role: m.role,
+      text: m.text,
+      referenceUrl: m.referenceUrl,
+      imageCount: m.screenshots ? m.screenshots.length : 0,
+    }))
 
   let res
   try {
@@ -12,7 +21,9 @@ export async function sendChat({ prompt, referenceUrl, screenshotDataUrl }) {
       body: JSON.stringify({
         prompt: prompt || '',
         referenceUrl: referenceUrl || '',
-        screenshotDataUrl: screenshotDataUrl || null,
+        screenshots: screenshots || [],
+        history: cleanHistory,
+        currentFiles: (currentFiles || []).map(f => ({ name: f.name, content: f.content })),
       }),
       signal: controller.signal,
     })
